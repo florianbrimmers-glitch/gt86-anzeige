@@ -1,0 +1,499 @@
+"use strict";
+/* Handy-Anzeige: Bild zeichnen, Live-Verbindung zum CAN-Stick (nur zuhören), Aufnahmen abspielen.
+   Gerechnet wird in kern.js (wie im Display), mit dem Stick gesprochen nur in slcan.js. */
+
+(function () {
+  const NS = "http://www.w3.org/2000/svg";
+  const $ = (id) => document.getElementById(id);
+  const { Kern, E, STATUS, MARKE } = GT86Kern;
+  const S = GT86Slcan;
+
+  const KOPF = "zeit_s,id_hex,extended,dlc,daten_hex,fehler,typ";
+  const AUFNAHME_GRENZE = 100 * 1024 * 1024;   // darüber wird gespeichert und beendet (etwa 50 Minuten, Speicher des Handys)
+  const BALKEN_W = 172;
+
+  /* ---------- Bild ---------- */
+  const merk = new Map();
+  function text(id, s) { if (merk.get(id) !== s) { merk.set(id, s); $(id).textContent = s; } }
+  function attr(id, name, wert) { const k = id + "|" + name; if (merk.get(k) !== wert) { merk.set(k, wert); $(id).setAttribute(name, wert); } }
+  function klasse(id, name, an) { const k = id + "." + name; if (merk.get(k) !== an) { merk.set(k, an); $(id).classList.toggle(name, an); } }
+  function svg(name, attrs, eltern) {
+    const e = document.createElementNS(NS, name);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (eltern) eltern.appendChild(e);
+    return e;
+  }
+  const ganzzahl = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 });
+  function komma(x, stellen) { return x.toFixed(stellen).replace(".", ",").replace("-", "−"); }
+  function zeitText(s) {
+    s = Math.max(0, Math.floor(s));
+    return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  const segmente = [];
+  let segAn = 0;
+  function baueDrehzahlbalken() {
+    const g = $("dz-balken"), skala = $("dz-skala");
+    const n = E.DZ_MAX / 100, schritt = 744 / n;
+    for (let i = 0; i < n; i++) {
+      const h = 26 + (i / (n - 1)) * 46;
+      const zone = i * 100 >= E.DZ_ROT ? "rot" : i * 100 >= E.DZ_GELB ? "gelb" : "norm";
+      segmente.push(svg("rect", { x: (28 + i * schritt).toFixed(2), y: (98 - h).toFixed(2),
+        width: (schritt - 2).toFixed(2), height: h.toFixed(2), rx: 1.5, class: "seg " + zone }, g));
+    }
+    for (let k = 0; k <= E.DZ_MAX / 1000; k++) {
+      const x = 28 + k * 10 * schritt - (k === E.DZ_MAX / 1000 ? 2 : 1);
+      svg("line", { x1: x, y1: 101, x2: x, y2: 107, class: "dz-strich" }, skala);
+      const anker = k === 0 ? "start" : k === E.DZ_MAX / 1000 ? "end" : "middle";
+      svg("text", { x: k === 0 ? 28 : k === E.DZ_MAX / 1000 ? 772 : x, y: 122, "text-anchor": anker, class: "dz-ziffer" }, skala).textContent = String(k);
+    }
+  }
+
+  function temperatur(kurz, da, wert, marke, anteil) {
+    text(kurz + "-wert", da ? String(wert) : "--");
+    attr(kurz + "-balken", "width", da ? (anteil * BALKEN_W).toFixed(1) : "0");
+    klasse(kurz + "-marke", "kalt", da && marke === MARKE.KALT);
+    klasse(kurz + "-marke", "heiss", da && marke === MARKE.HEISS);
+    klasse(kurz + "-balken", "rot", da && marke === MARKE.HEISS);
+    const beschriftung = !da ? "" : marke === MARKE.KALT ? "KALT" : marke === MARKE.HEISS ? "▲ HEISS" : "";
+    const k = kurz + "-marke#text";
+    if (merk.get(k) !== beschriftung) { merk.set(k, beschriftung); $(kurz + "-marke").querySelector("text").textContent = beschriftung; }
+  }
+
+  /* Ein Bild aus dem Ergebnis von kern.bild() zeichnen. */
+  function zeichne(b) {
+    const an = b.dz_da ? b.dz_segmente : 0;
+    if (an !== segAn) {
+      for (let i = Math.min(an, segAn); i < Math.max(an, segAn); i++) segmente[i].classList.toggle("an", i < an);
+      segAn = an;
+    }
+    text("dz-wert", b.dz_da ? ganzzahl.format(b.dz) : "--");
+    text("tempo", b.tempo_da ? String(b.tempo) : "--");
+    text("gang", b.gang === "-" ? "–" : b.gang);
+    temperatur("wasser", b.wasser_da, b.wasser, b.wasser_marke, b.wasser_anteil);
+    temperatur("oel", b.oel_da, b.oel, b.oel_marke, b.oel_anteil);
+    text("aussen-wert", b.aussen_da ? komma(b.aussen, 1) : "--");
+    ["rad-vl", "rad-vr", "rad-hl", "rad-hr"].forEach((id, i) => text(id, b.rad_da[i] ? String(b.rad[i]) : "--"));
+    text("drift-wert", b.drift_da ? "≈ " + b.drift_betrag + "°" : "--");
+    attr("fahrtpfeil", "transform", "rotate(" + b.pfeil_grad.toFixed(1) + ")");
+    klasse("fahrtpfeil", "aus", !b.drift_da);
+    text("gas-wert", b.gas_da ? String(b.gas) : "--");
+    attr("gas-balken", "width", b.gas_da ? (b.gas_anteil * BALKEN_W).toFixed(1) : "0");
+    text("bremse-wert", b.druck_da ? String(b.druck) : "--");
+    attr("bremse-balken", "width", b.druck_da ? (b.druck_anteil * BALKEN_W).toFixed(1) : "0");
+    klasse("lampe-licht", "an", b.licht);
+    klasse("lampe-fernlicht", "an", b.fernlicht);
+    klasse("lampe-handbremse", "an", b.handbremse);
+    klasse("lampe-bremse", "an", b.bremse);
+    klasse("lampe-kupplung", "an", b.kupplung);
+    text("status", b.status === STATUS.KEINE_DATEN ? "KEINE DATEN" : b.status === STATUS.ZUENDUNG_AUS ? "ZÜNDUNG AUS" : b.status === STATUS.MOTOR_AUS ? "MOTOR AUS" : "");
+  }
+
+  function hinweis(s, art) {
+    text("hinweis", s);
+    klasse("hinweis", "an", art === "an");
+    klasse("hinweis", "warnung", art === "warnung");
+  }
+
+  /* ---------- Bildschirm wach halten ---------- */
+  let wachSperre = null, wachGewuenscht = false, wachAnfrage = false;
+  async function wachHalten(an) {
+    wachGewuenscht = an;
+    try {
+      if (an && !wachSperre && !wachAnfrage && navigator.wakeLock && document.visibilityState === "visible") {
+        wachAnfrage = true;
+        const sperre = await navigator.wakeLock.request("screen");
+        wachAnfrage = false;
+        sperre.addEventListener("release", () => { if (wachSperre === sperre) wachSperre = null; });
+        wachSperre = sperre;
+        if (!wachGewuenscht) { wachSperre = null; await sperre.release(); }   // inzwischen abbestellt
+      } else if (!an && wachSperre) { const s = wachSperre; wachSperre = null; await s.release(); }
+    } catch (e) { wachAnfrage = false; }
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && wachGewuenscht) wachHalten(true); });
+
+  /* ---------- Speichern ---------- */
+  function stempel() {
+    const d = new Date(), z = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+  }
+  /* teile: Blobs oder Texte, die schon mit Zeilenende enden */
+  function speichere(teile, name) {
+    const blob = new Blob([KOPF + "\r\n", ...teile], { type: "text/csv" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 60000);
+  }
+
+  /* ---------- Live ---------- */
+  const L = { stick: null, kern: new Kern(), aus: null, t0: 0, laeuft: false,
+              aufnahme: null, aufnahmeStart: 0, letzteFrames: 0, rate: 0, naechsteZaehlung: 0 };
+
+  function schritt(id, zustand, detail) {
+    const li = $(id);
+    li.classList.toggle("ok", zustand === "ok");
+    li.classList.toggle("nein", zustand === "nein");
+    let d = li.querySelector(".detail");
+    if (detail) { if (!d) { d = document.createElement("span"); d.className = "detail"; li.append(d); } d.textContent = detail; }
+    else if (d) d.remove();
+  }
+  function liveMeldung(s, art) {
+    const m = $("live-meldung");
+    m.textContent = s;
+    m.className = "meldung" + (art ? " " + art : "");
+  }
+  function knoepfe() {
+    const verbunden = !!L.stick;
+    $("verbinden").hidden = verbunden;
+    $("trennen").hidden = !verbunden;
+    $("verbinden").disabled = !$("haken-120").checked || L.verbindet;
+    $("haken-120").disabled = verbunden || L.verbindet;
+    $("live-zahlen").hidden = !L.laeuft;
+    $("aufnahme-zeile").hidden = !L.laeuft;
+    $("aufnahme").textContent = L.aufnahme ? "■ Aufnahme beenden und speichern" : "● Aufnahme starten";
+    $("aufnahme").classList.toggle("rot", !!L.aufnahme);
+  }
+
+  /* Die Aufnahme liegt in Stücken von je 20.000 Zeilen als Blob im Speicher, nicht als ein riesiger Text. */
+  function aufnahmeNeu() {
+    return { teile: [], offen: [], zeilen: 0, bytes: 0, name: stempel() };
+  }
+  function aufnahmeZeile(z) {
+    const a = L.aufnahme;
+    a.offen.push(z);
+    a.zeilen++;
+    a.bytes += z.length + 2;
+    if (a.offen.length >= 20000) { a.teile.push(new Blob([a.offen.join("\r\n") + "\r\n"])); a.offen = []; }
+    if (a.bytes > AUFNAHME_GRENZE) aufnahmeBeenden("Die Aufnahme war sehr groß und wurde beendet.");
+  }
+  function aufnahmeBeenden(grund) {
+    const a = L.aufnahme;
+    if (!a) return;
+    L.aufnahme = null;
+    const name = "handy_" + a.name + ".csv";
+    try {
+      if (a.offen.length) a.teile.push(new Blob([a.offen.join("\r\n") + "\r\n"]));
+      speichere(a.teile, name);
+      $("aufnahme-info").textContent = (grund ? grund + " " : "") + "Gespeichert: " + name + " (" + ganzzahl.format(a.zeilen) + " Zeilen, im Ordner Downloads).";
+    } catch (e) {
+      $("aufnahme-info").textContent = "Die Aufnahme ließ sich nicht speichern: " + e.message;
+    }
+    knoepfe();
+  }
+
+  /* Erst den Stick schließen (C), dann eine laufende Aufnahme speichern. */
+  async function trennen(meldung, art) {
+    const stick = L.stick;
+    if (!stick) return;
+    L.laeuft = false;
+    L.stick = null;
+    let cAngekommen = false;
+    try { cAngekommen = await stick.schliessen(); } finally {
+      try { aufnahmeBeenden(); } catch (e) {}
+      $("haken-120").checked = false;
+      wachHalten(false);
+      hinweis("", "");
+      zeichne(new Kern().bild(0));
+      liveMeldung((meldung ? meldung + "\n" : "") + (cAngekommen
+        ? "Der Stick wurde mit dem Befehl C geschlossen."
+        : "Der Befehl C kam nicht mehr beim Stick an (abgezogen?). Ohne Strom ist er ohnehin geschlossen."), art);
+      knoepfe();
+    }
+  }
+
+  /* Ablauf beim Verbinden. weg: Verbindung zum Stick (aus slcan.js oder zum Prüfen nachgestellt). */
+  async function verbindeMit(holeWeg) {
+    if (L.stick || L.verbindet) return;
+    L.verbindet = true;
+    knoepfe();
+    for (const id of ["schritt-gefunden", "schritt-firmware", "schritt-zuhoeren"]) schritt(id, "", "");
+    liveMeldung("");
+    let weg, abgezogen = false;
+    try {
+      weg = await holeWeg(() => {
+        abgezogen = true;
+        if (L.stick) trennen("Der Stick wurde abgezogen. Verbindung beendet.", "fehler");
+      });
+    } catch (e) {
+      L.verbindet = false; knoepfe();
+      if (e && e.name === "NotFoundError") liveMeldung("Kein Stick ausgewählt. Steckt er im Handy? Dann noch einmal tippen und ihn in der Liste wählen.");
+      else { schritt("schritt-gefunden", "nein"); liveMeldung((e && e.message) || String(e), "fehler"); }
+      return;
+    }
+    schritt("schritt-gefunden", "ok", weg.art + ": " + weg.name);
+    const stick = new S.Stick(weg);
+    let bestaetigung = "";
+    try {
+      await stick.oeffneNurZuhoeren((art, info) => {
+        if (art === "firmware") schritt("schritt-firmware", "ok", info.split("\t").slice(0, 2).join(", ").replace("Board: ", "") + (/Slcan: ?(\S+)/.test(info) ? ", Slcan " + info.match(/Slcan: ?(\S+)/)[1] : ""));
+        if (art === "zuhoeren") bestaetigung = info;
+      });
+    } catch (e) {
+      const liste = $("schritt-firmware").classList.contains("ok") ? "schritt-zuhoeren" : "schritt-firmware";
+      schritt(liste, "nein");
+      try { await weg.schliesse(); } catch (e2) {}
+      L.verbindet = false; knoepfe();
+      liveMeldung("Abgebrochen: " + e.message + "\n" + (stick.gesendet.includes("OS")
+        ? "Der Stick wurde sofort wieder geschlossen (Befehl C)." : "Der CAN-Kanal wurde nicht geöffnet."), "fehler");
+      return;
+    }
+    schritt("schritt-zuhoeren", "ok", "Der Stick meldet: " + bestaetigung);
+    L.stick = stick;
+    L.verbindet = false;
+    L.kern = new Kern();
+    L.aus = new S.Auswertung();
+    L.t0 = performance.now();
+    L.laeuft = true;
+    L.letzteFrames = 0; L.rate = 0; L.naechsteZaehlung = 1;
+    stick.beiFehler = (e) => trennen("Verbindung zum Stick unterbrochen (" + (e.message || e) + ").", "fehler");
+    stick.starteMitschnitt(beiZeile);
+    $("aufnahme-info").textContent = "";
+    knoepfe();
+    // Abgezogen oder Lesefehler schon während des Verbindens: nicht "verbunden" anzeigen
+    if (abgezogen || stick.lesefehler) {
+      trennen("Die Verbindung zum Stick ist schon beim Verbinden abgebrochen.", "fehler");
+      return;
+    }
+    liveMeldung("Verbunden. Der Stick hört nur zu.", "gut");
+    wachHalten(true);
+  }
+
+  function beiZeile(z, tms) {
+    if (!L.laeuft) return;
+    try {
+      const t = (tms - L.t0) / 1000;
+      const e = L.aus.zeile(z, t);
+      if (!e) return;
+      if (e.art === "nachricht") {
+        const n = e.daten.length / 2, d = new Uint8Array(8);
+        for (let i = 0; i < n && i < 8; i++) d[i] = parseInt(e.daten.substr(2 * i, 2), 16);
+        L.kern.nachricht(Math.round(t * 1e6), parseInt(e.id, 16), e.extended, e.dlc, d);
+        if (L.aufnahme) aufnahmeZeile(`${(t - L.aufnahmeStart).toFixed(6)},${e.id},${e.extended ? 1 : 0},${e.dlc},${e.daten},0,${e.typ}`);
+      } else if (e.art === "fehler" && L.aufnahme) {
+        aufnahmeZeile(`${(t - L.aufnahmeStart).toFixed(6)},,,,${e.d},1,E`);
+      }
+      if (L.aus.abbruchgrund) trennen("Gestoppt: " + L.aus.abbruchgrund + "\n" + S.HINWEIS_FEHLER, "fehler");
+    } catch (e) {
+      trennen("Unerwarteter Fehler beim Mitlesen (" + e.message + ").", "fehler");
+    }
+  }
+
+  function luecken() { return L.aus.verlust || !!(L.stick && L.stick.weg.verlust) || !!(L.stick && L.stick.unlesbar); }
+
+  function liveTakt() {
+    const jetzt = performance.now();
+    const t = (jetzt - L.t0) / 1000;
+    zeichne(L.kern.bild(Math.round(t * 1e6)));
+    if (t >= L.naechsteZaehlung) {
+      L.rate = L.aus.frames - L.letzteFrames;
+      L.letzteFrames = L.aus.frames;
+      L.naechsteZaehlung = Math.floor(t) + 1;
+      text("z-rate", ganzzahl.format(L.rate));
+      text("z-ids", String(L.aus.ids.size));
+      text("z-fehler", String(L.aus.fehlerberichte));
+      text("z-bus", (S.BUS_STATUS[L.aus.letzterStatus] || "–") + (luecken() ? ", Lücken" : ""));
+      if (L.aufnahme) text("aufnahme-info", "Läuft seit " + zeitText(t - L.aufnahmeStart) + ", " + komma(L.aufnahme.bytes / 1048576, 1) + " MB");
+    }
+    if (L.aufnahme) hinweis("AUFNAHME " + zeitText(t - L.aufnahmeStart), "an");
+    else hinweis(luecken() ? "LIVE · LÜCKEN" : "LIVE · NUR ZUHÖREN", luecken() ? "warnung" : "");
+  }
+
+  /* ---------- Aufnahme abspielen ---------- */
+  const W = { t: [], id: null, dlc: null, daten: null, n: 0, dauer: 0, kern: new Kern(), idx: 0, zeit: 0,
+              laeuft: false, tempo: 1, letzter: 0, name: "" };
+
+  function dateiMeldung(s, art) {
+    const m = $("datei-meldung");
+    m.textContent = s;
+    m.className = "meldung" + (art ? " " + art : "");
+  }
+
+  /* Liest eine Aufnahme im Format von logs/ (zeit_s,id_hex,extended,dlc,daten_hex,fehler,typ).
+     Behalten werden nur die Botschaften, die das Bild braucht, wie im Prüfprogramm des Displays. */
+  function ladeText(inhalt, name) {
+    const zeilen = inhalt.split("\n");
+    if (!zeilen[0] || !zeilen[0].startsWith("zeit_s,id_hex")) throw new Error("Das ist keine Aufnahme im erwarteten Format (erste Zeile fehlt).");
+    const benutzt = new Set([0x0D0, 0x0D1, 0x0D4, 0x140, 0x141, 0x152, 0x282, 0x360]);
+    const t = new Float64Array(zeilen.length), id = new Uint16Array(zeilen.length), dlc = new Uint8Array(zeilen.length);
+    const daten = new Uint8Array(zeilen.length * 8);
+    let n = 0, letzte = 0;
+    for (let i = 1; i < zeilen.length; i++) {
+      const f = zeilen[i].split(",");
+      if (f.length < 6 || f[5].trim() !== "0" || f[1] === "") continue;
+      const zeit = parseFloat(f[0]);
+      if (!(zeit >= 0)) continue;
+      letzte = Math.max(letzte, zeit);
+      if (f[2] !== "0") continue;
+      const k = parseInt(f[1], 16);
+      if (!benutzt.has(k)) continue;
+      const hex = f[4];
+      if (hex.length % 2 || hex.length > 16 || !/^[0-9A-Fa-f]*$/.test(hex)) continue;
+      t[n] = Math.round(zeit * 1e6);
+      id[n] = k;
+      dlc[n] = hex.length / 2;
+      for (let j = 0; j < dlc[n]; j++) daten[n * 8 + j] = parseInt(hex.substr(2 * j, 2), 16);
+      n++;
+    }
+    Object.assign(W, { t, id, dlc, daten, n, dauer: letzte, name, idx: 0, zeit: 0, kern: new Kern(), laeuft: false });
+    return n;
+  }
+
+  function wiedergabeBis(zeit) {
+    const ziel = Math.round(zeit * 1e6);
+    if (ziel < Math.round(W.zeit * 1e6)) { W.kern = new Kern(); W.idx = 0; }
+    while (W.idx < W.n && W.t[W.idx] <= ziel) {
+      const i = W.idx++;
+      W.kern.nachricht(W.t[i], W.id[i], false, W.dlc[i], W.daten.subarray(i * 8, i * 8 + 8));
+    }
+    W.zeit = zeit;
+    zeichne(W.kern.bild(ziel));
+    text("uhr-jetzt", zeitText(zeit));
+    if (!W.ziehen) $("zeitleiste").value = String(Math.round(W.dauer ? (zeit / W.dauer) * 1000 : 0));
+  }
+
+  function spielen(an) {
+    if (an && W.zeit >= W.dauer) wiedergabeBis(0);
+    W.laeuft = an;
+    W.letzter = performance.now();
+    $("spiel").textContent = an ? "⏸ Pause" : W.zeit >= W.dauer && W.dauer > 0 ? "↺ Von vorn" : "▶ Abspielen";
+    wachHalten(an);
+    hinweis(an ? "WIEDERGABE" : W.n ? "WIEDERGABE · PAUSE" : "", "");
+  }
+
+  async function dateiGewaehlt(datei) {
+    if (!datei) return;
+    spielen(false);
+    dateiMeldung("Lese " + datei.name + " …");
+    $("spieler").hidden = true;
+    try {
+      const inhalt = await datei.text();
+      const n = ladeText(inhalt, datei.name);
+      dateiMeldung(datei.name + ": " + ganzzahl.format(n) + " Nachrichten für das Bild, Dauer " + zeitText(W.dauer) + " min.", n ? "gut" : "fehler");
+      $("uhr-gesamt").textContent = zeitText(W.dauer);
+      $("spieler").hidden = false;
+      wiedergabeBis(0);
+      spielen(true);
+    } catch (e) {
+      dateiMeldung("Die Datei ließ sich nicht lesen: " + e.message, "fehler");
+    }
+  }
+
+  /* ---------- Takt ---------- */
+  let modus = "live";
+  function takt(jetzt) {
+    if (modus === "live") {
+      if (L.laeuft) liveTakt();
+    } else if (W.n) {
+      if (W.laeuft) {
+        const dt = (jetzt - W.letzter) / 1000;
+        let z = W.zeit + (dt < 2 ? dt * W.tempo : 0);
+        if (z >= W.dauer) { z = W.dauer; wiedergabeBis(z); spielen(false); }
+        else wiedergabeBis(z);
+      }
+    }
+    W.letzter = jetzt;
+    requestAnimationFrame(takt);
+  }
+
+  function zeigeReiter(neu) {
+    if (neu === modus) return;
+    if (neu === "datei" && L.stick) {
+      if (!confirm("Live-Verbindung trennen und zur Wiedergabe wechseln?")) return;
+      trennen("Getrennt.");
+    }
+    if (neu === "live") spielen(false);
+    modus = neu;
+    $("reiter-live").classList.toggle("aktiv", neu === "live");
+    $("reiter-datei").classList.toggle("aktiv", neu === "datei");
+    $("reiter-live").setAttribute("aria-selected", String(neu === "live"));
+    $("reiter-datei").setAttribute("aria-selected", String(neu === "datei"));
+    $("teil-live").hidden = neu !== "live";
+    $("teil-datei").hidden = neu !== "datei";
+    if (neu === "live") { hinweis("", ""); zeichne(new Kern().bild(0)); }
+    else if (W.n) wiedergabeBis(W.zeit);
+    else zeichne(new Kern().bild(0));
+  }
+
+  /* ---------- Vollbild ---------- */
+  // Nur das Display zeigen. Klappt das echte Vollbild des Browsers nicht, bleibt es trotzdem beim Display allein.
+  let echtesVollbild = false;
+  async function vollbild(an) {
+    if (an) {
+      $("app").classList.add("vollbild");
+      try {
+        await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+        echtesVollbild = true;
+        try { await screen.orientation.lock("landscape"); } catch (e) { /* Drehen von Hand geht auch */ }
+      } catch (e) { echtesVollbild = false; }
+    } else {
+      $("app").classList.remove("vollbild");
+      echtesVollbild = false;
+      if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch (e) {} }
+    }
+  }
+  // Zurück-Geste am Handy beendet das Vollbild: dann auch die Bedienung wieder zeigen
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && echtesVollbild) { echtesVollbild = false; $("app").classList.remove("vollbild"); }
+  });
+
+  /* ---------- Start ---------- */
+  function start() {
+    baueDrehzahlbalken();
+    zeichne(new Kern().bild(0));
+
+    $("haken-120").addEventListener("change", knoepfe);
+    $("verbinden").addEventListener("click", () => {
+      const weg = S.wegZumStick();
+      if (!weg) {
+        liveMeldung("Dieser Browser kann keine USB-Geräte ansprechen. Bitte die Seite in Chrome öffnen.", "fehler");
+        return;
+      }
+      if (location.protocol !== "https:" && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+        liveMeldung("Die Seite muss über https geöffnet werden, sonst gibt Chrome den USB-Zugriff nicht frei.", "fehler");
+        return;
+      }
+      verbindeMit(weg === "usb" ? S.verbindeUsb : S.verbindeSeriell);
+    });
+    $("trennen").addEventListener("click", () => trennen("Getrennt."));
+    $("aufnahme").addEventListener("click", () => {
+      if (!L.laeuft) return;
+      if (L.aufnahme) { aufnahmeBeenden(); return; }
+      L.aufnahme = aufnahmeNeu();
+      L.aufnahmeStart = (performance.now() - L.t0) / 1000;
+      $("aufnahme-info").textContent = "Läuft …";
+      knoepfe();
+    });
+
+    $("reiter-live").addEventListener("click", () => zeigeReiter("live"));
+    $("reiter-datei").addEventListener("click", () => zeigeReiter("datei"));
+    $("datei").addEventListener("change", (ev) => { dateiGewaehlt(ev.target.files[0]); ev.target.value = ""; });
+    $("spiel").addEventListener("click", () => spielen(!W.laeuft));
+    for (const k of document.querySelectorAll(".tempo-knopf")) {
+      k.addEventListener("click", () => {
+        W.tempo = Number(k.dataset.tempo);
+        for (const a of document.querySelectorAll(".tempo-knopf")) a.classList.toggle("aktiv", a === k);
+      });
+    }
+    const leiste = $("zeitleiste");
+    leiste.addEventListener("input", () => { W.ziehen = true; wiedergabeBis((Number(leiste.value) / 1000) * W.dauer); });
+    leiste.addEventListener("change", () => { W.ziehen = false; });
+
+    $("vollbild").addEventListener("click", () => vollbild(true));
+    $("vollbild-aus").addEventListener("click", () => vollbild(false));
+    window.addEventListener("beforeunload", (ev) => { if (L.aufnahme) { ev.preventDefault(); ev.returnValue = ""; } });
+    // Seite wird geschlossen oder neu geladen: wenigstens versuchen, den Stick mit C zu schließen
+    window.addEventListener("pagehide", () => { if (L.stick) { const s = L.stick; L.stick = null; L.laeuft = false; s.schliessen(); } });
+
+    knoepfe();
+    requestAnimationFrame(takt);
+  }
+
+  // Für Prüfungen am Laptop (Konsole): Zustand, Laden aus Text, Verbinden mit nachgestelltem Stick
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+    window.handy = { L, W, ladeText, wiedergabeBis, spielen, verbindeMit, trennen, zeigeReiter };
+  }
+  start();
+})();
