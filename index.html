@@ -14,15 +14,16 @@
 <main class="app" id="app">
   <div class="geraet" id="geraet">
     <svg id="anzeige" viewBox="0 0 800 480" role="img" aria-label="Display">
-      <rect class="hintergrund" width="800" height="480"/>
+      <rect class="hintergrund" id="hintergrund" width="800" height="480"/>
       <text class="hinweis" id="hinweis" x="772" y="18" text-anchor="end"></text>
 
       <!-- Drehzahl: breiter Balken oben, wird vom Skript gefüllt -->
       <g id="dz-balken"></g>
       <g id="dz-skala"></g>
-      <text class="mini" x="772" y="136" text-anchor="end">× 1000 pro Minute</text>
+      <text class="mini" id="dz-einheit" x="772" y="136" text-anchor="end">× 1000 pro Minute</text>
 
       <!-- links: Temperaturen -->
+      <g id="spalte-links">
       <text class="titel" x="28" y="166">WASSER</text>
       <text class="zahl" x="28" y="208"><tspan id="wasser-wert">--</tspan><tspan class="einheit" dx="6">°C</tspan></text>
       <g id="wasser-marke" class="marke" transform="translate(140,186)">
@@ -42,7 +43,10 @@
       <text class="titel" x="28" y="362">AUSSEN</text>
       <text class="klein-wert" x="200" y="362" text-anchor="end"><tspan id="aussen-wert">--</tspan><tspan class="einheit-klein" dx="4">°C</tspan></text>
 
+      </g>
+
       <!-- Mitte: Gang und Geschwindigkeit -->
+      <g id="spalte-mitte">
       <rect class="gang-kasten" x="230" y="184" width="90" height="112" rx="10"/>
       <text class="gang" id="gang" x="275" y="270" text-anchor="middle">–</text>
       <text class="titel" x="275" y="318" text-anchor="middle">GANG</text>
@@ -51,7 +55,10 @@
       <text class="zahl dz" x="400" y="366" text-anchor="middle"><tspan id="dz-wert">--</tspan><tspan class="einheit" dx="8">1/min</tspan></text>
       <text class="status" id="status" x="400" y="392" text-anchor="middle"></text>
 
+      </g>
+
       <!-- rechts oben: die vier Räder und der geschätzte Driftwinkel -->
+      <g id="spalte-rechts">
       <text class="titel" x="600" y="166">RÄDER</text>
       <text class="mini" x="772" y="166" text-anchor="end">km/h</text>
       <g transform="translate(686,236)">
@@ -84,6 +91,8 @@
       <text class="klein-wert" x="772" y="381" text-anchor="end"><tspan id="bremse-wert">--</tspan><tspan class="einheit-klein" dx="4">bar</tspan></text>
       <rect class="spur" x="600" y="387" width="172" height="7" rx="3.5"/>
       <rect class="fuell" id="bremse-balken" x="600" y="387" width="0" height="7" rx="3.5"/>
+
+      </g>
 
       <!-- unten: Leuchten -->
       <g class="lampe gruen" id="lampe-licht" transform="translate(28,412)">

@@ -37,11 +37,15 @@
     return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
   }
 
-  const segmente = [];
+  let segmente = [];
   let segAn = 0;
+  let breite = 800;          // Breite des Bildes in Bildpunkten des Entwurfs (Höhe immer 480)
   function baueDrehzahlbalken() {
     const g = $("dz-balken"), skala = $("dz-skala");
-    const n = E.DZ_MAX / 100, schritt = 744 / n;
+    g.textContent = ""; skala.textContent = "";
+    segmente = []; segAn = 0;
+    const rechts = breite - 28;
+    const n = E.DZ_MAX / 100, schritt = (rechts - 28) / n;
     for (let i = 0; i < n; i++) {
       const h = 26 + (i / (n - 1)) * 46;
       const zone = i * 100 >= E.DZ_ROT ? "rot" : i * 100 >= E.DZ_GELB ? "gelb" : "norm";
@@ -52,8 +56,31 @@
       const x = 28 + k * 10 * schritt - (k === E.DZ_MAX / 1000 ? 2 : 1);
       svg("line", { x1: x, y1: 101, x2: x, y2: 107, class: "dz-strich" }, skala);
       const anker = k === 0 ? "start" : k === E.DZ_MAX / 1000 ? "end" : "middle";
-      svg("text", { x: k === 0 ? 28 : k === E.DZ_MAX / 1000 ? 772 : x, y: 122, "text-anchor": anker, class: "dz-ziffer" }, skala).textContent = String(k);
+      svg("text", { x: k === 0 ? 28 : k === E.DZ_MAX / 1000 ? rechts : x, y: 122, "text-anchor": anker, class: "dz-ziffer" }, skala).textContent = String(k);
     }
+  }
+
+  /* Breite des Bildes an den Platz anpassen. Quer im Vollbild ist der Handy-Bildschirm breiter als 800 × 480:
+     dann rücken die drei Spalten auseinander, Drehzahlbalken und Leuchten werden breiter. Nichts wird verzerrt. */
+  function passeBreiteAn() {
+    const r = $("geraet").getBoundingClientRect();
+    const W = r.height > 0 ? Math.max(800, Math.min(1400, Math.round(480 * r.width / r.height))) : 800;
+    if (W === breite && segmente.length) return false;
+    breite = W;
+    const extra = W - 800;
+    $("anzeige").setAttribute("viewBox", "0 0 " + W + " 480");
+    $("hintergrund").setAttribute("width", String(W));
+    $("spalte-mitte").setAttribute("transform", "translate(" + extra / 2 + ",0)");
+    $("spalte-rechts").setAttribute("transform", "translate(" + extra + ",0)");
+    $("hinweis").setAttribute("x", String(W - 28));
+    $("dz-einheit").setAttribute("x", String(W - 28));
+    baueDrehzahlbalken();
+    const luecke = 16, bw = (W - 56 - 4 * luecke) / 5;     // bei 800: 136 breit, wie im Entwurf
+    ["lampe-licht", "lampe-fernlicht", "lampe-handbremse", "lampe-bremse", "lampe-kupplung"].forEach((id, i) => {
+      $(id).setAttribute("transform", "translate(" + (28 + i * (bw + luecke)).toFixed(1) + ",412)");
+      $(id).querySelector(".lampe-flaeche").setAttribute("width", bw.toFixed(1));
+    });
+    return true;
   }
 
   function temperatur(kurz, da, wert, marke, anteil) {
@@ -486,8 +513,17 @@
 
   /* ---------- Start ---------- */
   function start() {
-    baueDrehzahlbalken();
+    passeBreiteAn();
     zeichne(new Kern().bild(0));
+    // Bei jeder Größenänderung (Drehen, Vollbild) die Breite anpassen und das aktuelle Bild neu zeichnen
+    const neuZeichnen = () => {
+      if (!passeBreiteAn()) return;
+      if (modus === "live") { if (!L.laeuft) zeichne(new Kern().bild(0)); }
+      else if (W.n) wiedergabeBis(W.zeit);
+      else zeichne(new Kern().bild(0));
+    };
+    if (window.ResizeObserver) new ResizeObserver(neuZeichnen).observe($("geraet"));
+    else window.addEventListener("resize", neuZeichnen);
 
     if (!BROWSER.chrome) {
       const h = $("browser-hinweis");
