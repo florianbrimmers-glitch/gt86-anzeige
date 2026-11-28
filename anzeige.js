@@ -9,6 +9,13 @@
   const S = GT86Slcan;
 
   const KOPF = "zeit_s,id_hex,extended,dlc,daten_hex,fehler,typ";
+  // Gebaut und gedacht für Chrome. Andere Browser auf Android (Samsung Internet u. a.) werden erkannt und gemeldet.
+  const UA = navigator.userAgent;
+  const BROWSER = {
+    android: /Android/i.test(UA),
+    samsung: /SamsungBrowser/i.test(UA),
+    chrome: /Chrome\//.test(UA) && !/SamsungBrowser|EdgA|OPR|YaBrowser|Firefox|DuckDuckGo/i.test(UA),
+  };
   const AUFNAHME_GRENZE = 100 * 1024 * 1024;   // darüber wird gespeichert und beendet (etwa 50 Minuten, Speicher des Handys)
   const BALKEN_W = 172;
 
@@ -212,6 +219,7 @@
     for (const id of ["schritt-gefunden", "schritt-firmware", "schritt-zuhoeren"]) schritt(id, "", "");
     liveMeldung("");
     let weg, abgezogen = false;
+    const beginn = performance.now();
     try {
       weg = await holeWeg(() => {
         abgezogen = true;
@@ -219,8 +227,15 @@
       });
     } catch (e) {
       L.verbindet = false; knoepfe();
-      if (e && e.name === "NotFoundError") liveMeldung("Kein Stick ausgewählt. Steckt er im Handy? Dann noch einmal tippen und ihn in der Liste wählen.");
-      else { schritt("schritt-gefunden", "nein"); liveMeldung((e && e.message) || String(e), "fehler"); }
+      const sofort = performance.now() - beginn < 700;   // so schnell kann niemand eine Liste schließen
+      if (e && e.name === "NotFoundError" && sofort) {
+        schritt("schritt-gefunden", "nein");
+        liveMeldung("Es kam keine Auswahl-Liste." + (BROWSER.chrome ? "" : " Diese Seite läuft gerade nicht in Chrome: bitte in der App Chrome öffnen.") +
+          "\nSonst heißt das meist: Das Handy erkennt den Stick nicht. Sitzen Adapter und Stick fest? Einmal ab- und wieder anstecken." +
+          "\nMit „Was sieht das Handy am USB?“ unten lässt sich das prüfen.", "fehler");
+      } else if (e && e.name === "NotFoundError") {
+        liveMeldung("Kein Stick ausgewählt. Steckt er im Handy? Dann noch einmal tippen und ihn in der Liste wählen.");
+      } else { schritt("schritt-gefunden", "nein"); liveMeldung((e && e.message) || String(e), "fehler"); }
       return;
     }
     schritt("schritt-gefunden", "ok", weg.art + ": " + weg.name);
@@ -281,6 +296,26 @@
     }
   }
 
+  /* Nur nachsehen, welches USB-Gerät das Handy meldet. Öffnet nichts und schickt nichts. */
+  async function usbSchau() {
+    if (!navigator.usb) { liveMeldung("Dieser Browser kann keine USB-Geräte ansprechen. Bitte die Seite in Chrome öffnen.", "fehler"); return; }
+    const beginn = performance.now();
+    try {
+      const g = await navigator.usb.requestDevice({ filters: [] });
+      const hex = (x) => x.toString(16).toUpperCase().padStart(4, "0");
+      const passt = g.vendorId === S.USB_VID && g.productId === S.USB_PID;
+      liveMeldung("Das Handy sieht: " + [g.manufacturerName, g.productName].filter(Boolean).join(" ") +
+        " (USB-Kennung " + hex(g.vendorId) + ":" + hex(g.productId) + ").\n" +
+        (passt ? "Das ist der CAN-Stick. „CAN-Stick verbinden“ sollte gehen."
+               : "Das ist nicht die Kennung des CAN-Sticks (16D0:117E). Bitte ein Bildschirmfoto an Claude."), passt ? "gut" : "fehler");
+    } catch (e) {
+      if (performance.now() - beginn < 700) {
+        liveMeldung(BROWSER.chrome ? "Es kam keine Liste: Das Handy meldet gar kein USB-Gerät. Adapter und Stick ab- und wieder anstecken."
+                                   : "Es kam keine Liste. Bitte die Seite in der App Chrome öffnen.", "fehler");
+      } else liveMeldung("Kein Gerät gewählt.");
+    }
+  }
+
   function luecken() { return L.aus.verlust || !!(L.stick && L.stick.weg.verlust) || !!(L.stick && L.stick.unlesbar); }
 
   function liveTakt() {
@@ -314,8 +349,18 @@
   /* Liest eine Aufnahme im Format von logs/ (zeit_s,id_hex,extended,dlc,daten_hex,fehler,typ).
      Behalten werden nur die Botschaften, die das Bild braucht, wie im Prüfprogramm des Displays. */
   function ladeText(inhalt, name) {
+    if (inhalt.charCodeAt(0) === 0xFEFF) inhalt = inhalt.slice(1);   // unsichtbares Zeichen am Anfang (BOM)
     const zeilen = inhalt.split("\n");
-    if (!zeilen[0] || !zeilen[0].startsWith("zeit_s,id_hex")) throw new Error("Das ist keine Aufnahme im erwarteten Format (erste Zeile fehlt).");
+    const kopf = (zeilen[0] || "").trim().toLowerCase();
+    if (!kopf.startsWith("zeit_s,id_hex")) {
+      let warum = "Die erste Zeile ist nicht „zeit_s,id_hex,…“.";
+      if (inhalt.startsWith("PK")) warum = "Das ist eine Excel- oder Tabellen-Datei, keine CSV. Sie wurde unterwegs umgewandelt (zum Beispiel von Google Drive oder Sheets).";
+      else if (kopf.includes(";")) warum = "Die Datei wurde von einem Tabellenprogramm neu gespeichert (Strichpunkte statt Kommas).";
+      else if (inhalt.startsWith("%PDF")) warum = "Das ist eine PDF-Datei.";
+      const anfang = inhalt.slice(0, 40).replace(/[^\x20-\x7E]/g, "·");
+      throw new Error(warum + "\nBitte die Original-CSV nehmen, per Kabel in den Ordner Download kopiert." +
+        "\n(Angekommen: " + ganzzahl.format(inhalt.length) + " Zeichen, Anfang „" + anfang + "“)");
+    }
     const benutzt = new Set([0x0D0, 0x0D1, 0x0D4, 0x140, 0x141, 0x152, 0x282, 0x360]);
     const t = new Float64Array(zeilen.length), id = new Uint16Array(zeilen.length), dlc = new Uint8Array(zeilen.length);
     const daten = new Uint8Array(zeilen.length * 8);
@@ -377,7 +422,7 @@
       wiedergabeBis(0);
       spielen(true);
     } catch (e) {
-      dateiMeldung("Die Datei ließ sich nicht lesen: " + e.message, "fehler");
+      dateiMeldung("Die Datei " + datei.name + " (" + komma(datei.size / 1048576, 1) + " MB) ließ sich nicht lesen: " + e.message, "fehler");
     }
   }
 
@@ -444,6 +489,14 @@
     baueDrehzahlbalken();
     zeichne(new Kern().bild(0));
 
+    if (!BROWSER.chrome) {
+      const h = $("browser-hinweis");
+      h.querySelector("b").textContent = BROWSER.samsung ? "Das ist der Samsung-Browser, nicht Chrome." : "Das ist nicht Chrome.";
+      h.querySelector("span").textContent = " Den CAN-Stick spricht diese Seite nur in Chrome zuverlässig an. Bitte die App Chrome öffnen und dort eingeben: " +
+        location.host + location.pathname.replace(/index\.html$/, "");
+      h.hidden = false;
+    }
+    $("usb-schau").addEventListener("click", usbSchau);
     $("haken-120").addEventListener("change", knoepfe);
     $("verbinden").addEventListener("click", () => {
       const weg = S.wegZumStick();

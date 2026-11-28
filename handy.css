@@ -164,6 +164,8 @@ svg text { font-family: var(--schrift); fill: var(--tinte); font-variant-numeric
   border-radius: 8px; padding: 10px 12px; font-size: 14px; color: var(--tinte-2);
 }
 .hinweiskasten b { color: var(--tinte); }
+.hinweiskasten.rot { border-left-color: var(--kritisch); margin-bottom: 10px; }
+.klein-knopf { font-size: 13.5px; font-weight: 500; min-height: 38px; padding: 6px 12px; margin-top: 12px; color: var(--tinte-2); }
 
 .haken { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0 4px; font-size: 14.5px; color: var(--tinte-2); }
 .haken input { width: 24px; height: 24px; margin: 0; flex: none; accent-color: var(--gut); }

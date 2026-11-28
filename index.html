@@ -139,6 +139,7 @@
 
     <!-- Live -->
     <div class="seite-teil" id="teil-live">
+      <div class="hinweiskasten rot" id="browser-hinweis" hidden><b></b><span></span></div>
       <div class="hinweiskasten" id="sicherheit">
         <b>Nur zuhören.</b> Die Seite öffnet den CAN-Stick nur im Nur-Zuhören-Modus, und der Stick muss das selbst bestätigen.
         Einen Befehl zum Senden von Nachrichten gibt es hier nicht. Falsche Verkabelung oder ein 120-Ω-Schalter auf AN
@@ -158,6 +159,7 @@
         <li id="schritt-zuhoeren">Nur-Zuhören vom Stick bestätigt</li>
       </ol>
       <p class="meldung" id="live-meldung" role="status"></p>
+      <button class="knopf klein-knopf" id="usb-schau" type="button">Was sieht das Handy am USB? (nur ansehen)</button>
       <dl class="zahlen" id="live-zahlen" hidden>
         <div><dt>Nachrichten pro Sekunde</dt><dd id="z-rate">0</dd></div>
         <div><dt>verschiedene Botschaften</dt><dd id="z-ids">0</dd></div>
