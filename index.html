@@ -149,14 +149,21 @@
     <!-- Live -->
     <div class="seite-teil" id="teil-live">
       <div class="hinweiskasten rot" id="browser-hinweis" hidden><b></b><span></span></div>
+      <div class="hinweiskasten rot" id="rest-hinweis" hidden>
+        <b>Nicht gespeicherte Aufnahme gefunden.</b> <span id="rest-text"></span>
+        <div class="zeile">
+          <button class="knopf haupt" id="rest-speichern" type="button">Jetzt speichern</button>
+          <button class="knopf" id="rest-verwerfen" type="button">Verwerfen</button>
+        </div>
+      </div>
       <div class="hinweiskasten" id="sicherheit">
         <b>Nur zuhören.</b> Die Seite öffnet den CAN-Stick nur im Nur-Zuhören-Modus, und der Stick muss das selbst bestätigen.
         Einen Befehl zum Senden von Nachrichten gibt es hier nicht. Falsche Verkabelung oder ein 120-Ω-Schalter auf AN
         können den Bus trotzdem stören. Während der Fahrt das Handy nicht bedienen.
       </div>
       <label class="haken" id="haken-zeile">
-        <input type="checkbox" id="haken-120">
-        <span>Beide 120-Ω-Schalter (Stick und Box) sind <b>AUS</b>, oder der Stick hängt gerade nicht am Auto.</span>
+        <input type="checkbox" id="haken-120" autocomplete="off">
+        <span>Der 120-Ω-Schalter am Stick ist <b>AUS</b> (die AUTOOL-Box hängt nicht am Auto), oder der Stick hängt gerade nicht am Auto.</span>
       </label>
       <div class="zeile">
         <button class="knopf haupt" id="verbinden" type="button" disabled>CAN-Stick verbinden</button>
@@ -173,12 +180,14 @@
         <div><dt>Nachrichten pro Sekunde</dt><dd id="z-rate">0</dd></div>
         <div><dt>verschiedene Botschaften</dt><dd id="z-ids">0</dd></div>
         <div><dt>Fehlerberichte</dt><dd id="z-fehler">0</dd></div>
+        <div><dt>unlesbare Zeilen</dt><dd id="z-unlesbar">0</dd></div>
         <div><dt>Bus</dt><dd id="z-bus">–</dd></div>
       </dl>
       <div class="zeile" id="aufnahme-zeile" hidden>
         <button class="knopf" id="aufnahme" type="button">● Aufnahme starten</button>
-        <span class="klein" id="aufnahme-info"></span>
       </div>
+      <p class="meldung" id="aufnahme-info" role="status"></p>
+      <button class="knopf klein-knopf" id="nochmal-speichern" type="button" hidden>Letzte Aufnahme noch einmal speichern</button>
     </div>
 
     <!-- Datei abspielen -->

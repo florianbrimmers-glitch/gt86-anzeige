@@ -1,7 +1,9 @@
 /* Rechenkern der Handy-Anzeige: macht aus mitgelesenen CAN-Nachrichten die Werte fürs Bild.
  *
- * Zeile für Zeile nachgebaut nach dem Rechenkern des Displays (display/firmware/lib/kern/kern.c),
- * damit das Handy dasselbe zeigt wie später das Display. Geprüft mit handy/werkzeug/pruefe_kern.js
+ * Zeile für Zeile nachgebaut nach dem Rechenkern des Displays (display/firmware/lib/kern/kern.c).
+ * Eine Ausnahme: Das Display zeigt seit dem 02.12.2026 die große Tempo-Zahl mit 5 % Zuschlag
+ * (TEMPO_ANZEIGE_FAKTOR in einstellungen.h). Das Handy zeigt sie ohne Zuschlag, so wie das Auto sie meldet,
+ * also wie „tempo_roh“ im Display. Alle anderen Werte sind gleich. Geprüft mit handy/werkzeug/pruefe_kern.js
  * gegen die Ergebnisse des C-Codes.
  *
  * Dieser Teil empfängt nur Daten, die man ihm übergibt. Er kann nichts senden.
